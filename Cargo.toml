@@ -1,0 +1,39 @@
+[package]
+name = "data-wrangler"
+version = "0.1.0"
+edition = "2024"
+description = "A fast, local-first data wrangling desktop application"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+gpui-kit = "0.12"
+polars = { version = "0.55", default-features = false, features = [
+    "lazy",
+    "csv",
+    "parquet",
+    "streaming",
+    "dtype-full",
+    "strings",
+    "regex",
+] }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+strip = "symbols"
+incremental = false
+
+[profile.test]
+debug = 0
+strip = "symbols"
+
+[profile.dev.package.polars]
+opt-level = 2

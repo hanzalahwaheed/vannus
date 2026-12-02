@@ -5,6 +5,7 @@
 
 pub mod cache;
 pub mod pipeline;
+pub mod profiler;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -22,6 +23,7 @@ pub use pipeline::{
     AggFunc, FillStrategy, FilterOp, Pipeline, SimpleDType, TransformStep, aggregate_output_name,
     compile_all, compile_steps, python_string, scan_expression,
 };
+pub use profiler::{ColumnProfile, profile, profile_column, profile_frame};
 
 use crate::state::history::HistoryStack;
 
@@ -540,6 +542,16 @@ impl DatasetEngine {
     /// Collect the full active result.
     pub fn collect(&self) -> anyhow::Result<DataFrame> {
         Ok(self.active_frame()?.collect()?)
+    }
+
+    /// Profile one column of the active result with a lazy aggregate query.
+    pub fn profile(&self, column: &str) -> anyhow::Result<ColumnProfile> {
+        Ok(profile_column(&self.active_frame()?, column)?)
+    }
+
+    /// Profile every column of the active result with lazy aggregate queries.
+    pub fn profile_all(&self) -> anyhow::Result<Vec<ColumnProfile>> {
+        Ok(profile_frame(&self.active_frame()?)?)
     }
 
     /// Export the active result as CSV.
@@ -1169,6 +1181,43 @@ mod tests {
         );
         assert!(engine.page_cache().is_empty());
         assert_eq!(engine.collect().unwrap().height(), 5);
+    }
+
+    #[test]
+    fn profiles_are_lazy_and_do_not_count_rows() {
+        reset_exact_count();
+        let directory = TempDir::new().unwrap();
+        let path = sample_csv(&directory);
+        let mut engine = DatasetEngine::open(&path).unwrap();
+
+        let profile = engine.profile("score").unwrap();
+        assert_eq!(profile.rows, 5);
+        assert_eq!(profile.null_count, 1);
+        assert!((profile.null_percentage - 20.0).abs() < f64::EPSILON);
+        assert_eq!(profile.distinct, 5);
+        assert_eq!(profile.min.as_deref(), Some("10"));
+        assert_eq!(profile.max.as_deref(), Some("40"));
+        assert_eq!(profile.mean, Some(25.0));
+
+        let names = engine.profile("name").unwrap();
+        assert_eq!(names.min.as_deref(), Some("Alice"));
+        assert_eq!(names.max.as_deref(), Some("Eve"));
+        assert_eq!(names.mean, None);
+
+        let profiles = engine.profile_all().unwrap();
+        assert_eq!(profiles.len(), 3);
+        assert_eq!(profiles[0].column, "name");
+        assert_eq!(exact_count_calls(), 0);
+
+        engine
+            .add_step(TransformStep::filter("score", FilterOp::Gte, "20"))
+            .unwrap();
+        let filtered = engine.profile("score").unwrap();
+        assert_eq!(filtered.rows, 3);
+        assert_eq!(filtered.null_count, 0);
+        assert_eq!(filtered.min.as_deref(), Some("20"));
+        assert_eq!(filtered.mean, Some(30.0));
+        assert_eq!(exact_count_calls(), 0);
     }
 
     #[test]

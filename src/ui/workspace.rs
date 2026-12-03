@@ -18,7 +18,7 @@ use crate::ui::dialogs::{filter_dialog, group_dialog, rename_cast};
 use crate::ui::grid::PolarsTableDelegate;
 use crate::ui::{OpenFile, Redo, Undo, inspector_panel, pipeline_panel};
 
-/// The Data Wrangler workspace.
+/// The Vannus workspace.
 pub struct AppWorkspace {
     state: Entity<WorkspaceState>,
     table: Entity<TableState<PolarsTableDelegate>>,

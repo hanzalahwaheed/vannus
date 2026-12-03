@@ -6,4 +6,4 @@ pub mod inspector_panel;
 pub mod pipeline_panel;
 pub mod workspace;
 
-gpui_kit::actions!(data_wrangler, [OpenFile, Undo, Redo]);
+gpui_kit::actions!(vannus, [OpenFile, Undo, Redo]);

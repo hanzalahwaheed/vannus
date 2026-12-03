@@ -1,4 +1,4 @@
-# Data Wrangler
+# Vannus
 
 A native desktop data-wrangling application built with Rust, GPUI Kit, and Polars. It opens CSV, TSV, and Parquet files through lazy queries and renders large datasets through a virtualized table.
 

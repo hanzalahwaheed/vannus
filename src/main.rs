@@ -1,7 +1,7 @@
-//! Native desktop entry point for Data Wrangler.
+//! Native desktop entry point for Vannus.
 
-use data_wrangler::ui::workspace::AppWorkspace;
-use data_wrangler::ui::{OpenFile, Redo, Undo};
+use vannus::ui::workspace::AppWorkspace;
+use vannus::ui::{OpenFile, Redo, Undo};
 use gpui_kit::*;
 
 fn main() {
@@ -24,7 +24,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Data Wrangler".into()),
+                    title: Some("Vannus".into()),
                     ..Default::default()
                 }),
                 window_min_size: Some(size(px(960.), px(600.))),
@@ -34,6 +34,6 @@ fn main() {
             gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| AppWorkspace::new(window, cx))
             })
-            .expect("failed to open the Data Wrangler window");
+            .expect("failed to open the Vannus window");
         });
 }

@@ -1,5 +1,5 @@
 [package]
-name = "data-wrangler"
+name = "vannus"
 version = "0.1.0"
 edition = "2024"
 description = "A fast, local-first data wrangling desktop application"

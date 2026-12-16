@@ -15,7 +15,6 @@ use std::time::Instant;
 
 use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::{AppContext as _, ClipboardItem, Context, Task, Window};
-use polars::prelude::{LazyFrame, len};
 use rfd::AsyncFileDialog;
 
 use crate::engine::{
@@ -106,7 +105,7 @@ pub struct StepSummary {
 /// An immutable view of [`WorkspaceState`] for rendering.
 ///
 /// Render code reads this snapshot instead of the engine, so the UI never
-/// touches a lazy frame or runs a query while drawing.
+/// touches a query or runs it while drawing.
 #[derive(Clone, Debug, Default)]
 pub struct WorkspaceSnapshot {
     /// Base name of the open file, or the file that is loading.
@@ -195,14 +194,14 @@ impl WorkspaceSnapshot {
 
 /// Inputs the data grid needs to page through the active result.
 ///
-/// The lazy frame is a shallow clone of the engine plan. Building this
+/// The query is the SQL text of the engine plan. Building this
 /// snapshot never runs a query.
 #[derive(Clone, Default)]
 pub struct GridSnapshot {
     /// Monotonic revision of the active dataset.
     pub revision: u64,
     /// Active lazy plan, or `None` when no dataset is open.
-    pub frame: Option<LazyFrame>,
+    pub frame: Option<String>,
     /// Active columns in schema order.
     pub schema: Vec<ColumnInfo>,
     /// Resolved row count, when the background count has finished.
@@ -292,7 +291,7 @@ impl WorkspaceState {
             frame: self
                 .engine
                 .as_ref()
-                .and_then(|engine| engine.active_frame().ok()),
+                .and_then(|engine| engine.active_query().ok()),
             schema: self.snapshot.schema.clone(),
             exact_row_count: self.exact_row_count,
             estimated_row_count: self.estimated_row_count,
@@ -346,7 +345,13 @@ impl WorkspaceState {
         let Some(column) = self.selected_column.clone() else {
             return;
         };
-        let frame = match self.engine.as_ref().map(DatasetEngine::active_frame) {
+        let dtype = self
+            .engine
+            .as_ref()
+            .and_then(|engine| engine.column(&column))
+            .map(|info| info.dtype.clone())
+            .unwrap_or_default();
+        let frame = match self.engine.as_ref().map(DatasetEngine::active_query) {
             Some(Ok(frame)) => frame,
             Some(Err(error)) => {
                 self.profile_error = Some(format!("Could not build the profile query: {error:#}"));
@@ -370,7 +375,7 @@ impl WorkspaceState {
         let task = cx.spawn(async move |this, cx| {
             let started = Instant::now();
             let result = cx
-                .background_spawn(async move { profile_column(&frame, &column) })
+                .background_spawn(async move { profile_column(&frame, &column, &dtype) })
                 .await;
             let elapsed_ms = started.elapsed().as_millis() as u64;
 
@@ -426,15 +431,24 @@ impl WorkspaceState {
         self.exporting = false;
     }
 
-    /// Copy a standalone Python Polars script for the enabled steps.
+    /// Copy DuckDB SQL and Python DuckDB scripts for the enabled steps.
     pub fn copy_python_code(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(engine) = self.engine.as_ref() else {
             return self.fail("Open a data file before copying Python code.", window, cx);
         };
-        let code = engine.to_python_polars_code();
+        let code = match engine.to_scripts() {
+            Ok(code) => code,
+            Err(error) => {
+                return self.fail(
+                    &format!("Could not build the scripts: {error:#}"),
+                    window,
+                    cx,
+                );
+            }
+        };
         cx.write_to_clipboard(ClipboardItem::new_string(code));
         window.push_notification(
-            Notification::success("Python code copied to the clipboard."),
+            Notification::success("DuckDB SQL and Python code copied to the clipboard."),
             cx,
         );
         true
@@ -801,7 +815,7 @@ impl WorkspaceState {
     /// Start the lazy count query for the active frame on the background
     /// executor. The plan is cloned so the engine stays available to the UI.
     fn spawn_exact_count(&mut self, revision: u64, cx: &mut Context<Self>) {
-        let frame = match self.engine.as_ref().map(DatasetEngine::active_frame) {
+        let frame = match self.engine.as_ref().map(DatasetEngine::active_query) {
             Some(Ok(frame)) => frame,
             Some(Err(error)) => {
                 self.error = Some(format!("Could not build the count query: {error:#}"));
@@ -815,7 +829,7 @@ impl WorkspaceState {
             let (result, elapsed_ms) = cx
                 .background_spawn(async move {
                     let started = Instant::now();
-                    let result = count_rows(frame);
+                    let result = crate::engine::count_query(&frame).map_err(anyhow::Error::from);
                     (result, started.elapsed().as_millis() as u64)
                 })
                 .await;
@@ -968,17 +982,6 @@ pub(crate) fn format_count(value: usize) -> String {
         formatted.push(digit);
     }
     formatted
-}
-
-/// Run the exact row count for a lazy plan.
-///
-/// This is the same query as [`DatasetEngine::exact_row_count`], executed on a
-/// cloned plan so it can run on the background executor without moving the
-/// engine away from the UI.
-fn count_rows(frame: LazyFrame) -> anyhow::Result<usize> {
-    let frame = frame.select([len().alias("__rows")]).collect()?;
-    let value = frame.column("__rows")?.get(0)?;
-    Ok(value.try_extract::<usize>()?)
 }
 
 /// Short, human-readable description of one transform step.

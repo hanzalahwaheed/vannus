@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use polars::prelude::DataFrame;
+use crate::engine::table::TablePage;
 
 /// Number of rows in one table page.
 pub const PAGE_SIZE: usize = 500;
@@ -16,7 +16,7 @@ pub const PAGE_CACHE_CAPACITY: usize = 12;
 
 #[derive(Debug, Clone)]
 struct CacheEntry {
-    frame: Arc<DataFrame>,
+    frame: Arc<TablePage>,
     last_used: u64,
 }
 
@@ -83,7 +83,7 @@ impl PageCache {
     }
 
     /// Read a cached page and mark it as recently used.
-    pub fn get(&mut self, page: usize) -> Option<Arc<DataFrame>> {
+    pub fn get(&mut self, page: usize) -> Option<Arc<TablePage>> {
         self.clock += 1;
         let clock = self.clock;
         let entry = self.entries.get_mut(&page)?;
@@ -92,7 +92,7 @@ impl PageCache {
     }
 
     /// Read a cached page without changing its recency.
-    pub fn peek(&self, page: usize) -> Option<&Arc<DataFrame>> {
+    pub fn peek(&self, page: usize) -> Option<&Arc<TablePage>> {
         self.entries.get(&page).map(|entry| &entry.frame)
     }
 
@@ -121,7 +121,7 @@ impl PageCache {
     ///
     /// The least recently used page is evicted when the cache is full. Returns
     /// the evicted page index, if any.
-    pub fn finish_load(&mut self, page: usize, frame: Arc<DataFrame>) -> Option<usize> {
+    pub fn finish_load(&mut self, page: usize, frame: Arc<TablePage>) -> Option<usize> {
         self.in_flight.remove(&page);
         self.insert(page, frame)
     }
@@ -134,7 +134,7 @@ impl PageCache {
     /// Insert a page, evicting the least recently used page when necessary.
     ///
     /// Returns the evicted page index, if any.
-    pub fn insert(&mut self, page: usize, frame: Arc<DataFrame>) -> Option<usize> {
+    pub fn insert(&mut self, page: usize, frame: Arc<TablePage>) -> Option<usize> {
         if let Some(entry) = self.entries.get_mut(&page) {
             entry.frame = frame;
             self.clock += 1;
@@ -167,7 +167,7 @@ impl PageCache {
     }
 
     /// Remove one cached page.
-    pub fn remove(&mut self, page: usize) -> Option<Arc<DataFrame>> {
+    pub fn remove(&mut self, page: usize) -> Option<Arc<TablePage>> {
         self.entries.remove(&page).map(|entry| entry.frame)
     }
 
@@ -187,9 +187,11 @@ impl PageCache {
 mod tests {
     use super::*;
 
-    fn frame(value: i32) -> Arc<DataFrame> {
-        use polars::prelude::*;
-        Arc::new(df!("value" => &[value]).unwrap())
+    fn frame(value: i32) -> Arc<TablePage> {
+        Arc::new(TablePage::new(
+            vec!["value".to_string()],
+            vec![vec![Some(value.to_string())]],
+        ))
     }
 
     #[test]
@@ -229,17 +231,7 @@ mod tests {
         cache.insert(1, frame(1));
         assert_eq!(cache.insert(0, frame(9)), None);
         assert_eq!(cache.len(), 2);
-        assert_eq!(
-            cache
-                .get(0)
-                .unwrap()
-                .column("value")
-                .unwrap()
-                .i32()
-                .unwrap()
-                .get(0),
-            Some(9)
-        );
+        assert_eq!(cache.get(0).unwrap().cell(0, 0), Some("9"));
     }
 
     #[test]

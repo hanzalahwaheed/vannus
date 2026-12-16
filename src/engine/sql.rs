@@ -129,9 +129,9 @@ pub fn step_sql(step: &TransformStep, input: &str) -> EngineResult<String> {
             let filled = match strategy {
                 FillStrategy::Literal(value) => format!("coalesce({c}, {})", quote_literal(value)),
                 FillStrategy::Zero => format!("coalesce({c}, 0)"),
-                FillStrategy::Mean => format!(
-                    "coalesce(CAST({c} AS DOUBLE), avg(CAST({c} AS DOUBLE)) OVER ())"
-                ),
+                FillStrategy::Mean => {
+                    format!("coalesce(CAST({c} AS DOUBLE), avg(CAST({c} AS DOUBLE)) OVER ())")
+                }
                 FillStrategy::Forward => format!(
                     "coalesce({c}, last_value({c} IGNORE NULLS) OVER (ORDER BY {ord} \
                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW))"
@@ -274,9 +274,18 @@ mod tests {
         };
 
         assert_eq!(count(&[]), 5);
-        assert_eq!(count(&[TransformStep::filter("score", FilterOp::Gte, "20")]), 3);
-        assert_eq!(count(&[TransformStep::filter("name", FilterOp::Contains, "a")]), 2);
-        assert_eq!(count(&[TransformStep::filter("score", FilterOp::IsNull, "")]), 1);
+        assert_eq!(
+            count(&[TransformStep::filter("score", FilterOp::Gte, "20")]),
+            3
+        );
+        assert_eq!(
+            count(&[TransformStep::filter("name", FilterOp::Contains, "a")]),
+            2
+        );
+        assert_eq!(
+            count(&[TransformStep::filter("score", FilterOp::IsNull, "")]),
+            1
+        );
         assert_eq!(count(&[TransformStep::sort("score", true)]), 5);
         assert_eq!(count(&[TransformStep::drop_column("name")]), 5);
         assert_eq!(count(&[TransformStep::rename_column("dept", "team")]), 5);
@@ -285,7 +294,9 @@ mod tests {
             5
         );
         assert_eq!(
-            count(&[TransformStep::drop_duplicates(Some(vec!["dept".to_string()]))]),
+            count(&[TransformStep::drop_duplicates(Some(vec![
+                "dept".to_string()
+            ]))]),
             3
         );
         assert_eq!(count(&[TransformStep::drop_duplicates(None)]), 5);

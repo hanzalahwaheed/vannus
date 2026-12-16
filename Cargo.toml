@@ -10,15 +10,6 @@ anyhow = "1"
 chrono = "0.4"
 duckdb = "1.20001.0"
 gpui-kit = "0.12"
-polars = { version = "0.55", default-features = false, features = [
-    "lazy",
-    "csv",
-    "parquet",
-    "streaming",
-    "dtype-full",
-    "strings",
-    "regex",
-] }
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -35,6 +26,3 @@ incremental = false
 [profile.test]
 debug = 0
 strip = "symbols"
-
-[profile.dev.package.polars]
-opt-level = 2

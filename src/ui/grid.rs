@@ -1,6 +1,6 @@
-//! Paged Polars data grid.
+//! Paged DuckDB data grid.
 //!
-//! [`PolarsTableDelegate`] pages the active lazy result through
+//! [`PagedTableDelegate`] pages the active lazy result through
 //! [`PageCache`]. Cells are formatted from the cached page on demand, so a
 //! frame is never converted to an owned grid of strings. Missing pages are
 //! collected on the background executor and inserted on the foreground.
@@ -10,24 +10,24 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::engine::{
+    ColumnInfo, EngineResult, PAGE_SIZE, PageCache, TablePage, TransformStep, page_query,
+};
+use crate::state::WorkspaceState;
+use crate::ui::workspace::AppWorkspace;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use polars::prelude::{AnyValue, DataFrame, IdxSize, LazyFrame, PolarsResult};
-
-use crate::engine::{ColumnInfo, PAGE_SIZE, PageCache, TransformStep};
-use crate::state::WorkspaceState;
-use crate::ui::workspace::AppWorkspace;
 
 /// Rows requested on every dataset reset until the exact count arrives.
 pub const INITIAL_ROW_COUNT: usize = PAGE_SIZE;
 
-/// Delegate that pages a lazy Polars frame on demand.
-pub struct PolarsTableDelegate {
+/// Delegate that pages a DuckDB query on demand.
+pub struct PagedTableDelegate {
     cache: PageCache,
-    frame: Option<LazyFrame>,
+    frame: Option<String>,
     schema: Vec<ColumnInfo>,
     row_count: usize,
     generation: u64,
@@ -44,13 +44,13 @@ pub struct PolarsTableDelegate {
     workspace: WeakEntity<AppWorkspace>,
 }
 
-impl Default for PolarsTableDelegate {
+impl Default for PagedTableDelegate {
     fn default() -> Self {
         Self::new(WeakEntity::new_invalid(), WeakEntity::new_invalid())
     }
 }
 
-impl PolarsTableDelegate {
+impl PagedTableDelegate {
     /// Create an empty delegate with no dataset.
     pub fn new(state: WeakEntity<WorkspaceState>, workspace: WeakEntity<AppWorkspace>) -> Self {
         Self {
@@ -75,7 +75,7 @@ impl PolarsTableDelegate {
     /// estimated page so that page 0 can be requested without a count query.
     pub fn reset(
         &mut self,
-        frame: Option<LazyFrame>,
+        frame: Option<String>,
         schema: Vec<ColumnInfo>,
         cx: &mut Context<TableState<Self>>,
     ) {
@@ -142,11 +142,7 @@ impl PolarsTableDelegate {
         cx.spawn(async move |table, cx| {
             let started = Instant::now();
             let result = cx
-                .background_spawn(async move {
-                    frame
-                        .slice((page_id * PAGE_SIZE) as i64, PAGE_SIZE as IdxSize)
-                        .collect()
-                })
+                .background_spawn(async move { page_query(&frame, page_id * PAGE_SIZE, PAGE_SIZE) })
                 .await;
             let elapsed_ms = started.elapsed().as_millis() as u64;
 
@@ -164,7 +160,7 @@ impl PolarsTableDelegate {
         &mut self,
         generation: u64,
         page_id: usize,
-        result: PolarsResult<DataFrame>,
+        result: EngineResult<TablePage>,
         elapsed_ms: u64,
         cx: &mut Context<TableState<Self>>,
     ) {
@@ -219,7 +215,7 @@ impl PolarsTableDelegate {
     }
 }
 
-impl TableDelegate for PolarsTableDelegate {
+impl TableDelegate for PagedTableDelegate {
     fn columns_count(&self, _: &App) -> usize {
         self.schema.len()
     }
@@ -469,24 +465,8 @@ fn column_width(name: &str, dtype: &str) -> f32 {
 }
 
 /// Text for one cell. A null value renders as empty text.
-fn cell_text(frame: &DataFrame, local_row: usize, col_ix: usize) -> String {
-    let Some(column) = frame.columns().get(col_ix) else {
-        return String::new();
-    };
-    match column.get(local_row) {
-        Ok(value) => format_any_value(value),
-        Err(_) => String::new(),
-    }
-}
-
-/// Format a Polars value on demand.
-fn format_any_value(value: AnyValue<'_>) -> String {
-    match value {
-        AnyValue::Null => String::new(),
-        AnyValue::String(value) => value.to_string(),
-        AnyValue::StringOwned(value) => value.to_string(),
-        value => value.to_string(),
-    }
+fn cell_text(page: &TablePage, local_row: usize, col_ix: usize) -> String {
+    page.cell(local_row, col_ix).unwrap_or_default().to_string()
 }
 
 #[cfg(test)]
@@ -494,8 +474,8 @@ mod tests {
     // A glob import of the parent would also import GPUI's `test` macro and
     // shadow the built-in attribute.
     use super::{
-        AnyValue, PAGE_SIZE, cell_text, column_sort, column_width, format_any_value,
-        initial_row_count, last_page_index, page_of_row, row_in_page,
+        PAGE_SIZE, TablePage, cell_text, column_sort, column_width, initial_row_count,
+        last_page_index, page_of_row, row_in_page,
     };
     use gpui_kit::component::table::ColumnSort;
 
@@ -554,18 +534,14 @@ mod tests {
     }
 
     #[test]
-    fn null_values_render_as_empty_text() {
-        assert_eq!(format_any_value(AnyValue::Null), "");
-        assert_eq!(format_any_value(AnyValue::Int64(42)), "42");
-        assert_eq!(format_any_value(AnyValue::Boolean(true)), "true");
-        assert_eq!(format_any_value(AnyValue::String("hello")), "hello");
-    }
-
-    #[test]
     fn cell_text_reads_columns_by_index() {
-        use polars::prelude::*;
-
-        let frame = df!("name" => &["Alice", "Bob"], "score" => &[Some(10i64), None]).unwrap();
+        let frame = TablePage::new(
+            vec!["name".to_string(), "score".to_string()],
+            vec![
+                vec![Some("Alice".to_string()), Some("10".to_string())],
+                vec![Some("Bob".to_string()), None],
+            ],
+        );
         assert_eq!(cell_text(&frame, 0, 0), "Alice");
         assert_eq!(cell_text(&frame, 1, 1), "");
         assert_eq!(cell_text(&frame, 9, 0), "");

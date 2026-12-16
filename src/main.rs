@@ -1,8 +1,8 @@
 //! Native desktop entry point for Vannus.
 
+use gpui_kit::*;
 use vannus::ui::workspace::AppWorkspace;
 use vannus::ui::{OpenFile, Redo, Undo};
-use gpui_kit::*;
 
 fn main() {
     gpui_kit::application()

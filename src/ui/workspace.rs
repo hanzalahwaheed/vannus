@@ -15,13 +15,13 @@ use gpui_kit::*;
 use crate::engine::TransformStep;
 use crate::state::{WorkspaceSnapshot, WorkspaceState};
 use crate::ui::dialogs::{filter_dialog, group_dialog, rename_cast};
-use crate::ui::grid::PolarsTableDelegate;
+use crate::ui::grid::PagedTableDelegate;
 use crate::ui::{OpenFile, Redo, Undo, inspector_panel, pipeline_panel};
 
 /// The Vannus workspace.
 pub struct AppWorkspace {
     state: Entity<WorkspaceState>,
-    table: Entity<TableState<PolarsTableDelegate>>,
+    table: Entity<TableState<PagedTableDelegate>>,
     grid_revision: u64,
     grid_exact_count: Option<usize>,
     grid_has_frame: bool,
@@ -34,7 +34,7 @@ impl AppWorkspace {
     /// Build the workspace and focus it so keybindings work immediately.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.new(|_| WorkspaceState::new());
-        let delegate = PolarsTableDelegate::new(state.downgrade(), cx.entity().downgrade());
+        let delegate = PagedTableDelegate::new(state.downgrade(), cx.entity().downgrade());
         let table = cx.new(|cx| {
             TableState::new(delegate, window, cx)
                 .sortable(true)
@@ -186,7 +186,7 @@ impl AppWorkspace {
         });
     }
 
-    /// Copy a Python Polars script for the enabled steps.
+    /// Copy DuckDB SQL and Python DuckDB scripts for the enabled steps.
     fn copy_python_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             state.copy_python_code(window, cx);
@@ -359,7 +359,7 @@ impl AppWorkspace {
                 Button::new("toolbar-copy-python")
                     .small()
                     .ghost()
-                    .label("Copy Python Code")
+                    .label("Copy Code")
                     .disabled(!ready)
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.copy_python_code(window, cx)

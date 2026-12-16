@@ -6,6 +6,7 @@
 pub mod cache;
 pub mod pipeline;
 pub mod profiler;
+pub mod sql;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
